@@ -2,7 +2,7 @@
   "name": "astrateam-openbot-api",
   "private": true,
   "dependencies": {
-    "miniflare": "5.20261019.2-beta",
+    "miniflare": "5.20261208.1",
     "nodemailer": "10.6.7"
   }
 }
