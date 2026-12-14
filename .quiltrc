@@ -1,0 +1,4 @@
+QUILT_PATCHES=patches
+QUILT_DIFF_ARGS="--no-timestamps -p ab"
+QUILT_REFRESH_ARGS="--no-timestamps -p ab"
+QUILT_PATCH_OPTS="-F 0"

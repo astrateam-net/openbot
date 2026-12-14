@@ -1,0 +1,3 @@
+[settings]
+# lib is vendored. Whitespace in Quilt hunks is significant.
+exclude = ["lib/**", "patches/*.diff"]

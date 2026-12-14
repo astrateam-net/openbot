@@ -1,0 +1,39 @@
+Index: b/lib/openbot/apps/web/vite.config.ts
+===================================================================
+--- a/lib/openbot/apps/web/vite.config.ts
++++ b/lib/openbot/apps/web/vite.config.ts
+@@ -38,6 +38,7 @@
+ }
+ 
+ export default defineConfig({
++  define: { __ASTRA_WORKSPACE_WEB__: "true" },
+   resolve: {
+     dedupe: ["solid-js", "@solidjs/web", "@solidjs/signals"],
+     alias: { "@openbot/renderer-web": rendererWebAlias },
+Index: b/lib/openbot/packages/team-client/src/remote-peer.ts
+===================================================================
+--- a/lib/openbot/packages/team-client/src/remote-peer.ts
++++ b/lib/openbot/packages/team-client/src/remote-peer.ts
+@@ -1,3 +1,4 @@
++import { openWorkspaceSignal } from "./workspace-signal";
+ import type { AgentEvent, TeamRealtimeEvent } from "@openbot/contracts/ipc";
+ import { isDynamicRecord, isNumber, isString } from "@openbot/contracts/runtime-values";
+ import { decodeSignalServerMessage } from "@openbot/contracts/signal-protocol/decode";
+@@ -1293,7 +1294,7 @@
+ 
+   function prepareSignalSocket(signalUrl: string): WebSocket | null {
+     try {
+-      const socket = new WebSocket(signalUrl);
++      const socket = openWorkspaceSignal(signalUrl);
+       socket.onerror = () => socket.close();
+       return socket;
+     } catch {
+@@ -1349,7 +1350,7 @@
+     if (!state.waitingForHost) armConnectedTimer(state, actions);
+     const reusable = prepared !== null && prepared.readyState <= WebSocket.OPEN;
+     if (prepared && !reusable) prepared.close();
+-    const socket = reusable ? prepared : new WebSocket(state.signalUrl);
++    const socket = reusable ? prepared : openWorkspaceSignal(state.signalUrl);
+     state.socket = socket;
+     state.signalReady = false;
+     state.signalAnswered = false;

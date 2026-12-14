@@ -1,0 +1,41 @@
+name: Workspace web
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          submodules: true
+          persist-credentials: false
+      - run: sudo apt-get update && sudo apt-get install -y quilt
+      - uses: jdx/mise-action@138657d3802327733c2c415677eb495ff96a46ca # v5.6.0
+      - name: Check owned source and repository tooling
+        run: mise run check
+      - name: Verify the patch series
+        run: |
+          diff -u <(LC_ALL=C sort patches/series) <(git ls-files 'patches/*.diff' | sed 's|^patches/||' | LC_ALL=C sort)
+          mise exec -- scripts/build apply
+          mise exec -- scripts/build pop
+          test -z "$(git -C lib/openbot status --porcelain)"
+      - name: Build and verify the web archive
+        run: |
+          mise exec -- scripts/build install
+          mise exec -- scripts/build web
+          (cd dist && shasum -a 256 -c SHA256SUMS)
+          tar -tzf dist/openbot-web-*.tar.gz > "$RUNNER_TEMP/archive.txt"
+          for file in app.html NOTICE LICENSE; do
+            grep -Fx "./$file" "$RUNNER_TEMP/archive.txt"
+          done
+          mise exec -- scripts/build pop
+          test -z "$(git -C lib/openbot status --porcelain)"

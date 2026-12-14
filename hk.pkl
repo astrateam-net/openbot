@@ -1,0 +1,51 @@
+amends "package://github.com/jdx/hk/releases/download/v2.13.0/hk@2.13.0#/Config.pkl"
+import "package://github.com/jdx/hk/releases/download/v2.13.0/hk@2.13.0#/Builtins.pkl"
+
+// Quilt context lines must survive whitespace checks unchanged.
+local artifacts = List("patches/*.diff", "lib/**")
+
+local hygiene = new Mapping<String, Step> {
+  ["detect-private-key"] = Builtins.detect_private_key
+  ["check-merge-conflict"] = (Builtins.check_merge_conflict) { exclude = artifacts }
+  ["check-added-large-files"] = Builtins.check_added_large_files
+  ["check-case-conflict"] = Builtins.check_case_conflict
+  ["check-symlinks"] = Builtins.check_symlinks
+  ["check-executables-have-shebangs"] = Builtins.check_executables_have_shebangs
+  ["trailing-whitespace"] = (Builtins.trailing_whitespace) { exclude = artifacts }
+  ["end-of-file"] = (Builtins.newlines) { exclude = artifacts }
+  ["mixed-line-ending"] = (Builtins.mixed_line_ending) { exclude = artifacts }
+}
+
+hooks {
+  ["pre-commit"] {
+    stash = "git"
+    steps {
+      ["no-commit-to-main"] = Builtins.no_commit_to_branch
+      ...hygiene
+      ["lint"] = new Step {
+        glob = List("src/**", "scripts/**", "*.toml", "*.json", "*.jsonc", ".github/workflows/**", "hk.pkl")
+        check = "mise run lint"
+      }
+      ["overlay"] = new Step {
+        glob = List("src/**", "patches/**", "scripts/overlay.mjs", "lib/openbot")
+        check = "scripts/overlay.mjs check"
+      }
+    }
+  }
+  ["commit-msg"] {
+    steps {
+      ["conventional-commit"] = Builtins.check_conventional_commit
+    }
+  }
+  ["pre-push"] {
+    steps {
+      ["checks"] = new Step { check = "mise run check" }
+    }
+  }
+  ["check"] {
+    steps {
+      ...hygiene
+      ["checks"] = new Step { check = "mise run check" }
+    }
+  }
+}

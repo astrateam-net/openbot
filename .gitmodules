@@ -1,0 +1,3 @@
+[submodule "lib/openbot"]
+	path = lib/openbot
+	url = https://github.com/nightly-labs/openbot.git

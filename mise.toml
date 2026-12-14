@@ -1,0 +1,42 @@
+# Install Quilt separately (brew install quilt or apt-get install quilt).
+[tools]
+bun = "1.4.2"
+hk = "2.13.0"
+node = "26.14.0"
+pkl = "0.33.0"
+
+# Linters
+actionlint = "1.7.12"
+"aqua:grafana/flint" = "0.22.15"
+biome = "2.6.9"
+shellcheck = "0.11.0"
+taplo = "0.10.0"
+
+[env]
+HK_MISE = 1
+QUILTRC = "{{config_root}}/.quiltrc"
+
+[hooks]
+postinstall = "hk install --mise"
+
+[tasks.lint]
+description = "Lint repository tooling and the source overlay"
+# Flint selects tracked files by extension. Check new sources and the
+# extensionless shell entrypoint directly, even before staging them.
+run = [
+  "flint run --full flint-setup actionlint taplo shellcheck",
+  "shellcheck scripts/build",
+  "biome check --error-on-warnings src scripts/*.mjs biome.jsonc renovate.json",
+]
+
+[tasks."lint:fix"]
+description = "Apply safe Biome fixes to the overlay"
+run = "biome check --write src"
+
+[tasks.check]
+description = "Run local checks without writing to the upstream checkout"
+run = [
+  "mise run lint",
+  "scripts/overlay.mjs check",
+  "node --test scripts/*.test.mjs",
+]

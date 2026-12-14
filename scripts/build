@@ -1,0 +1,40 @@
+#!/usr/bin/env bash
+set -euo pipefail
+cd "$(dirname "$0")/.."
+export QUILTRC="$PWD/.quiltrc"
+src=lib/openbot
+if [[ ${1:-} == pop ]]; then
+  scripts/overlay.mjs pop
+  if [[ -s .pc/applied-patches ]]; then quilt pop -a; fi
+  exit 0
+fi
+if [[ $(git rev-parse ":$src") != "$(git -C "$src" rev-parse HEAD)" ]]; then
+  echo "Initialize the pinned submodule first" >&2
+  exit 1
+fi
+apply_series() {
+  if [[ ! -s .pc/applied-patches ]]; then
+    git -C "$src" diff --quiet HEAD || { echo "Dirty upstream checkout" >&2; exit 1; }
+    quilt push -a
+  fi
+  diff -u <(quilt series) <(quilt applied)
+  scripts/overlay.mjs apply
+}
+case ${1:-} in
+  apply) apply_series ;;
+  install) (cd "$src" && bun install --ignore-scripts --frozen-lockfile) ;;
+  web)
+    apply_series
+    (cd "$src" && bun run --cwd apps/auth-api build:web)
+    version=$(node -p "require('./$src/package.json').version")
+    name="openbot-web-$version.tar.gz"
+    web="$src/apps/web/dist"
+    test -s "$web/app.html"
+    test -d "$web/app-assets"
+    mkdir -p dist
+    cp "$src/LICENSE" "$src/NOTICE" "$web/"
+    tar -C "$web" -czf "dist/$name" .
+    (cd dist && shasum -a 256 "$name" > SHA256SUMS && shasum -a 256 -c SHA256SUMS)
+    ;;
+  *) echo "Use scripts/build install|apply|web|pop" >&2; exit 2 ;;
+esac
