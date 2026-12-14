@@ -1,0 +1,18 @@
+#!/usr/bin/env bash
+set -euo pipefail
+cd "$(dirname "$0")/.."
+src=lib/openbot
+api=src/apps/auth-api/astrateam
+[[ $(git rev-parse ":$src") == "$(git -C "$src" rev-parse HEAD)" ]]
+git -C "$src" diff --quiet HEAD || { echo "Dirty upstream checkout" >&2; exit 1; }
+version=$(node -p "require('./$src/package.json').version")
+scripts/build install
+(cd "$src" && WRANGLER_SEND_METRICS=false bun run --cwd apps/auth-api build:account)
+mkdir -p dist
+tmp=$(mktemp -d dist/api.XXXXXXXX)
+trap 'rm -rf "$tmp"' EXIT
+cp "$api"/{Dockerfile,package.json,package-lock.json,api.mjs,smtp-relay.mjs} "$src"/{LICENSE,NOTICE} "$tmp/"
+mkdir "$tmp/server"
+cp -R "$src"/apps/auth-api/dist/server/{assets,index.js,wrangler.json} "$tmp/server/"
+python3 "$api/migrations.py" > "$tmp/migrations.json"
+docker buildx build --platform "${PLATFORMS:-linux/arm64,linux/amd64}" --load -t "openbot-api:$version" "$tmp"

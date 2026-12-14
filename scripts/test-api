@@ -1,0 +1,11 @@
+#!/usr/bin/env bash
+set -euo pipefail
+cd "$(dirname "$0")/.."
+docker run --platform "${PLATFORM:-linux/arm64}" --network none --rm --tmpfs /run/secrets:uid=1000,mode=0700 \
+  -e SMTP_CA_FILE=/tmp/test.crt \
+  -v "$PWD/src/apps/auth-api/astrateam/test_smtp.py:/tmp/test.py:ro" \
+  "${1:-openbot-api:0.89.0}" sh -ec '
+    openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes -days 1 \
+      -subj /CN=localhost -addext subjectAltName=IP:127.0.0.1 \
+      -keyout /tmp/test.key -out /tmp/test.crt
+    python3 /tmp/test.py'
