@@ -79,8 +79,6 @@ jobs:
           for app in openbot-api openbot-web; do
             ref="ghcr.io/$GITHUB_REPOSITORY_OWNER/$app"
             docker buildx imagetools create -t "$ref:$VERSION" \
-              --annotation "index:org.opencontainers.image.source=$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" \
-              --annotation "index:org.opencontainers.image.revision=$GITHUB_SHA" \
               "$ref:$GITHUB_SHA-amd64" "$ref:$GITHUB_SHA-arm64"
             docker buildx imagetools inspect "$ref:$VERSION" | tee -a "$GITHUB_STEP_SUMMARY"
           done
