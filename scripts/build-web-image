@@ -1,0 +1,17 @@
+#!/usr/bin/env bash
+set -euo pipefail
+cd "$(dirname "$0")/.."
+src=lib/openbot
+[[ $(git rev-parse ":$src") == "$(git -C "$src" rev-parse HEAD)" ]]
+git -C "$src" diff --quiet HEAD || { echo "Dirty upstream checkout" >&2; exit 1; }
+version=$(node -p "require('./$src/package.json').version")
+scripts/build install
+# The central UI uses each ticket's WSS endpoint. The workspace patch is tile-specific.
+(cd "$src" && bun run --cwd apps/auth-api build:web)
+mkdir -p dist
+tmp=$(mktemp -d dist/web.XXXXXXXX)
+trap 'rm -rf "$tmp"' EXIT
+cp src/apps/web/astrateam/{Dockerfile,nginx.conf} "$tmp/"
+cp -R "$src"/apps/web/dist "$tmp/web"
+cp "$src"/{LICENSE,NOTICE} "$src"/apps/auth-api/public/{favicon.ico,favicon-32x32.png,icon-192x192.png,icon-512x512.png,site.webmanifest} "$tmp/web/"
+docker buildx build --platform "${PLATFORMS:-linux/arm64,linux/amd64}" --load -t "openbot-web:$version" "$tmp"

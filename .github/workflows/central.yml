@@ -1,0 +1,86 @@
+name: Central images
+on:
+  push:
+    branches: [main]
+    paths:
+      - .github/workflows/central.yml
+      - lib/openbot
+      - scripts/build
+      - scripts/build-api
+      - scripts/build-web-image
+      - scripts/test-api
+      - src/apps/auth-api/astrateam/**
+      - src/apps/web/astrateam/**
+  workflow_dispatch:
+permissions:
+  contents: read
+  packages: write
+concurrency:
+  group: openbot-central-release
+jobs:
+  build:
+    if: github.ref == 'refs/heads/main'
+    strategy:
+      fail-fast: false
+      matrix:
+        arch: [amd64, arm64]
+    runs-on: ${{ matrix.arch == 'arm64' && 'ubuntu-24.04-arm' || 'ubuntu-latest' }}
+    timeout-minutes: 30
+    env:
+      PLATFORM: linux/${{ matrix.arch }}
+      PLATFORMS: linux/${{ matrix.arch }}
+      BUILDX_NO_DEFAULT_ATTESTATIONS: "1"
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          submodules: true
+          persist-credentials: false
+      - uses: jdx/mise-action@138657d3802327733c2c415677eb495ff96a46ca # v5.6.0
+      - id: version
+        run: |
+          version=$(node -p "require('./lib/openbot/package.json').version")
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "VERSION=$version" >> "$GITHUB_ENV"
+      - name: Build and verify Account API
+        run: |
+          mise exec -- scripts/build-api
+          mise exec -- scripts/test-api "openbot-api:$VERSION"
+      - name: Build and verify Web
+        run: |
+          mise exec -- scripts/build-web-image
+          docker run --rm --network none --add-host openbot-api:127.0.0.1 --entrypoint sh "openbot-web:$VERSION" -ec 'nginx -t && test -s /web/app.html && test -d /web/app-assets/assets'
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Publish tested architecture
+        run: |
+          for app in openbot-api openbot-web; do
+            ref="ghcr.io/$GITHUB_REPOSITORY_OWNER/$app:$GITHUB_SHA-${PLATFORM#linux/}"
+            docker tag "$app:$VERSION" "$ref"
+            docker push "$ref"
+          done
+  release:
+    needs: build
+    runs-on: ubuntu-latest
+    env:
+      VERSION: ${{ needs.build.outputs.version }}
+    steps:
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Publish multi-platform manifests
+        run: |
+          for app in openbot-api openbot-web; do
+            ref="ghcr.io/$GITHUB_REPOSITORY_OWNER/$app"
+            docker buildx imagetools create -t "$ref:$VERSION" \
+              --annotation "index:org.opencontainers.image.source=$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" \
+              --annotation "index:org.opencontainers.image.revision=$GITHUB_SHA" \
+              "$ref:$GITHUB_SHA-amd64" "$ref:$GITHUB_SHA-arm64"
+            docker buildx imagetools inspect "$ref:$VERSION" | tee -a "$GITHUB_STEP_SUMMARY"
+          done
