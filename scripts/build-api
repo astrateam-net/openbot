@@ -7,17 +7,17 @@ api=src/apps/auth-api/astrateam
 git -C "$src" diff --quiet HEAD || { echo "Dirty upstream checkout" >&2; exit 1; }
 version=$(node -p "require('./$src/package.json').version")
 scripts/build install
-# Apply only the API patch. Workspace patches must stay out of Central.
-patch="$PWD/patches/account-email.diff"
-helper=apps/auth-api/src/server/astra-email.ts
-[[ ! -e "$src/$helper" ]]
-git -C "$src" apply -p3 "$patch"
+# Only Account API overlays belong in this image.
+patches=("$PWD/patches/account-email.diff" "$PWD/patches/coder-auth.diff")
+helpers=(apps/auth-api/src/server/astra-{email,coder}.ts)
+for helper in "${helpers[@]}"; do [[ ! -e "$src/$helper" ]]; done
+git -C "$src" apply -p3 "${patches[@]}"
 cleanup() {
-  rm -f "$src/$helper"
-  git -C "$src" apply -R -p3 "$patch"
+  for helper in "${helpers[@]}"; do rm -f "$src/$helper"; done
+  git -C "$src" apply -R -p3 "${patches[1]}" "${patches[0]}"
 }
 trap cleanup EXIT
-cp "src/$helper" "$src/$helper"
+for helper in "${helpers[@]}"; do cp "src/$helper" "$src/$helper"; done
 (cd "$src" && WRANGLER_SEND_METRICS=false bun run --cwd apps/auth-api build:account)
 cleanup
 trap - EXIT

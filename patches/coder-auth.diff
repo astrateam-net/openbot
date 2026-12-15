@@ -1,0 +1,58 @@
+--- a/lib/openbot/apps/auth-api/src/account-entry.ts
++++ b/lib/openbot/apps/auth-api/src/account-entry.ts
+@@ -23,7 +23,7 @@
+ export default class AccountWorker extends WorkerEntrypoint<WorkerBindings & { LANDING: Fetcher }> {
+   override fetch(request: Request) {
+     const url = new URL(request.url);
+-    if (accountRoute(url.pathname)) return handler.fetch(request, this.env, this.ctx);
++    if (url.pathname.startsWith("/internal/coder/") || accountRoute(url.pathname)) return handler.fetch(request, this.env, this.ctx);
+     const redirect =
+       canonicalHostRedirect(request) ??
+       (url.pathname.startsWith("/assets/") ? null : passkeyWalletHostResponse(request, OPENBOT_SITE_URL));
+--- a/lib/openbot/apps/auth-api/src/server/worker-handler.ts
++++ b/lib/openbot/apps/auth-api/src/server/worker-handler.ts
+@@ -144,6 +144,11 @@
+     const bindings = workerBindings.DB ? { ...workerBindings, DB: observedD1(workerBindings.DB) } : workerBindings;
+     const hostRedirect = canonicalHostRedirect(request) ?? passkeyWalletHostResponse(request, OPENBOT_SITE_URL);
+     if (hostRedirect) return hostRedirect;
++    const path = new URL(request.url).pathname;
++    if (path.startsWith("/internal/coder/") || path.startsWith("/v1/coder/")) {
++      const { handleCoder } = await import("./astra-coder");
++      return handleCoder(request);
++    }
+     if (isAccountLiveRequest(request)) {
+       const { accountLiveResponse } = await import("./account-live-route");
+       return accountLiveResponse(request, bindings);
+--- a/lib/openbot/apps/auth-api/src/server/company-sign-in.ts
++++ b/lib/openbot/apps/auth-api/src/server/company-sign-in.ts
+@@ -765,6 +765,17 @@
+     return { code: yield* this.#issueCode(userId, flow.client_challenge) };
+   });
+ 
++  readonly exchangeCoderSession = Effect.fn("CompanySignIn.exchangeCoderSession")(function* (
++    this: CompanySignInService,
++    userId: string,
++    register: (hash: string) => Effect.Effect<boolean, never>,
++  ) {
++    const codeVerifier = randomToken(32);
++    const code = yield* this.#issueCode(userId, yield* sha256(codeVerifier));
++    if (!(yield* register(yield* sha256(code)))) return null;
++    return yield* this.exchange({ code, codeVerifier });
++  });
++
+   readonly issueBrowserExtensionCode = Effect.fn("CompanySignIn.issueBrowserExtensionCode")(function* (
+     this: CompanySignInService,
+     userId: string,
+--- a/lib/openbot/apps/auth-api/src/server/request-auth.ts
++++ b/lib/openbot/apps/auth-api/src/server/request-auth.ts
+@@ -135,6 +135,10 @@
+   return service;
+ }
+ 
++export function coderAuthRepository() {
++  return authRepository(requireWorkerBindings(env));
++}
++
+ function authRepository(bindings: WorkerBindings): D1AuthRepository {
+   return new D1AuthRepository(bindings.DB, {
+     signin: signinStore(bindings),
