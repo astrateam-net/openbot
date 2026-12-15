@@ -2,6 +2,8 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 docker run --platform "${PLATFORM:-linux/arm64}" --network none --rm --tmpfs /run/secrets:uid=1000,mode=0700 \
+  -e OPENBOT_ALLOWED_EMAIL_DOMAINS="${OPENBOT_ALLOWED_EMAIL_DOMAINS-Example.org, GMAIL.COM}" \
+  -e TEST_DOMAIN="${TEST_DOMAIN-gmail.com}" \
   -e SMTP_CA_FILE=/tmp/test.crt \
   -v "$PWD/src/apps/auth-api/astrateam/test_smtp.py:/tmp/test.py:ro" \
   "${1:-openbot-api:0.89.0}" sh -ec '

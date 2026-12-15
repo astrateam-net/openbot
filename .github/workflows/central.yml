@@ -9,6 +9,8 @@ on:
       - scripts/build-api
       - scripts/build-web-image
       - scripts/test-api
+      - patches/account-email.diff
+      - src/apps/auth-api/src/server/astra-email.ts
       - src/apps/auth-api/astrateam/**
       - src/apps/web/astrateam/**
   workflow_dispatch:

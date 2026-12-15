@@ -7,7 +7,20 @@ api=src/apps/auth-api/astrateam
 git -C "$src" diff --quiet HEAD || { echo "Dirty upstream checkout" >&2; exit 1; }
 version=$(node -p "require('./$src/package.json').version")
 scripts/build install
+# Apply only the API patch. Workspace patches must stay out of Central.
+patch="$PWD/patches/account-email.diff"
+helper=apps/auth-api/src/server/astra-email.ts
+[[ ! -e "$src/$helper" ]]
+git -C "$src" apply -p3 "$patch"
+cleanup() {
+  rm -f "$src/$helper"
+  git -C "$src" apply -R -p3 "$patch"
+}
+trap cleanup EXIT
+cp "src/$helper" "$src/$helper"
 (cd "$src" && WRANGLER_SEND_METRICS=false bun run --cwd apps/auth-api build:account)
+cleanup
+trap - EXIT
 mkdir -p dist
 tmp=$(mktemp -d dist/api.XXXXXXXX)
 trap 'rm -rf "$tmp"' EXIT

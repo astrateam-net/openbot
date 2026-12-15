@@ -1,0 +1,85 @@
+--- a/lib/openbot/apps/auth-api/src/server/auth-service.ts
++++ b/lib/openbot/apps/auth-api/src/server/auth-service.ts
+@@ -1,3 +1,4 @@
++import { allowedAccountEmail } from "./astra-email";
+ import { ACCOUNT_BOOKMARK_HEADER, isAccountBookmark } from "@openbot/contracts/account-bookmark";
+ import type { FirstTouch } from "@openbot/contracts/first-touch";
+ import { type AvatarColor, isAvatarColor } from "@openbot/contracts/ipc";
+@@ -211,6 +212,7 @@
+         );
+       }
+       const email = yield* authValidate(() => normalizeEmail(emailInput));
++      if (!allowedAccountEmail(email)) return yield* new AuthServiceError(403, "email_domain_not_allowed", "This email domain is not allowed.");
+       if (yield* dependencies.usesCompanySignIn(email)) {
+         return yield* new AuthServiceError(
+           409,
+@@ -678,6 +680,7 @@
+     ): Effect.fn.Return<{ claim: string; expiresAt: number }, AuthWorkflowFailure, AuthDependencies> {
+       const dependencies = yield* AuthDependencies;
+       const email = yield* authValidate(() => normalizeEmail(emailInput));
++      if (!allowedAccountEmail(email)) return yield* new AuthServiceError(403, "email_domain_not_allowed", "This email domain is not allowed.");
+       const now = dependencies.now();
+       const claim = randomToken();
+       const expiresAt = now + SERVER_CLAIM_TTL_MS;
+--- a/lib/openbot/apps/auth-api/src/server/company-sign-in.ts
++++ b/lib/openbot/apps/auth-api/src/server/company-sign-in.ts
+@@ -1,3 +1,4 @@
++import { allowedAccountEmail } from "./astra-email";
+ import { MOBILE_COMPANY_SIGN_IN_RETURN } from "@openbot/contracts/company-sign-in";
+ import { isAvatarColor } from "@openbot/contracts/ipc";
+ import { isDynamicRecord, isString } from "@openbot/contracts/runtime-values";
+@@ -445,6 +446,7 @@
+     if (!TOKEN_PATTERN.test(input.clientChallenge)) return yield* invalid("The sign-in request is invalid.");
+     const email = normalizeEmailAddress(input.email);
+     if (!email) return yield* new CompanySignInError(400, "invalid_email", "Enter a valid email address.");
++    if (!allowedAccountEmail(email)) return yield* new CompanySignInError(403, "email_domain_not_allowed", "This email domain is not allowed.");
+     yield* this.#enforceRateLimit(`company:start:email:${email}`, START_EMAIL_LIMIT);
+     const connection = yield* storeCall(() =>
+       this.#database
+@@ -522,6 +524,13 @@
+     const hash = (value: string) => sha256(value).pipe(Effect.mapError(() => new CompanySignInOperationError({})));
+     const codeHash = yield* hash(input.code);
+     const challenge = yield* hash(input.codeVerifier);
++    const account = yield* storeCall(() =>
++      this.#database
++        .prepare("SELECT users.email FROM company_sign_in_codes c JOIN users ON users.id = c.user_id WHERE c.code_hash = ? AND c.client_challenge = ?")
++        .bind(codeHash, challenge)
++        .first<{ email: string }>(),
++    );
++    if (!account || !allowedAccountEmail(account.email)) return yield* failed;
+     const now = this.#now();
+     const session = { id: crypto.randomUUID(), token: randomToken() };
+     const tokenHash = yield* hash(session.token);
+@@ -609,7 +618,7 @@
+     const email = normalizeEmailAddress(input.email);
+     if (!email) return yield* invalid("The userName is not a valid email address.");
+     const domains = yield* this.#domains(connection.hostId);
+-    if (!domains.includes(emailDomain(email))) return yield* invalid("The email domain is not in this connection.");
++    if (!allowedAccountEmail(email) || !domains.includes(emailDomain(email))) return yield* invalid("The email domain is not in this connection.");
+     const now = this.#now();
+     yield* storeCall(() =>
+       this.#database.batch([
+@@ -728,7 +737,7 @@
+     const domains = storedDomains(flow.domains_json);
+     const companyManaged =
+       metadata.issuer !== GOOGLE_ISSUER || (identity.hostedDomain !== null && domains.includes(identity.hostedDomain));
+-    if (!domains.includes(emailDomain(identity.email)) || !companyManaged) {
++    if (!allowedAccountEmail(identity.email) || !domains.includes(emailDomain(identity.email)) || !companyManaged) {
+       return yield* new CompanySignInError(
+         403,
+         "company_email_domain_mismatch",
+--- a/lib/openbot/apps/auth-api/src/server/d1-auth-repository.ts
++++ b/lib/openbot/apps/auth-api/src/server/d1-auth-repository.ts
+@@ -1,3 +1,4 @@
++import { allowedAccountEmail } from "./astra-email";
+ import { type AvatarColor, isAvatarColor } from "@openbot/contracts/ipc";
+ import type { AccountSession, MobileConnectHostBinding } from "@openbot/contracts/mobile-connect";
+ import { Context, Duration, Effect, Fiber, Layer, Option, Result, Schema } from "effect";
+@@ -538,6 +539,7 @@
+         .verifyChallenge({ idHash: input.idHash, codeHash: input.codeHash, now: input.now })
+         .pipe(Effect.mapError(signinStoreFailure));
+       if (challenge.status !== "consumed") return { status: challenge.status };
++      if (!allowedAccountEmail(challenge.email)) return { status: "invalid" };
+ 
+       const { user, created } = yield* this.#upsertEmailUserEffect(challenge.email, input.now);
+       const tokenHash = yield* sha256(input.session.token).pipe(

@@ -13,6 +13,17 @@ const files = [
 const settings = read("/run/secrets/api");
 if (!settings.REMOTE_SIGNAL_URL?.startsWith("wss://"))
   throw new Error("REMOTE_SIGNAL_URL requires wss://");
+const domains = (process.env.OPENBOT_ALLOWED_EMAIL_DOMAINS ?? "")
+  .split(",")
+  .map((domain) => domain.trim().toLowerCase());
+const label = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/;
+if (
+  domains.some(
+    (d) => d.length > 253 || !d.includes(".") || !d.split(".").every((part) => label.test(part)),
+  )
+) {
+  throw new Error("OPENBOT_ALLOWED_EMAIL_DOMAINS requires comma-separated DNS names");
+}
 const relay = smtpRelay(settings);
 const runtime = new Miniflare(
   convertV4MiniflareOptions({
@@ -37,6 +48,7 @@ const runtime = new Miniflare(
     serviceBindings: { EMAIL_RELAY: relay },
     bindings: {
       ...settings,
+      OPENBOT_ALLOWED_EMAIL_DOMAINS: [...new Set(domains)].join(","),
       // v0.89 validates implicit TLS on port 465 even for an EMAIL_RELAY binding.
       // Keep the real STARTTLS endpoint and credentials exclusively in Node.
       EMAIL_SMTP_HOST: "smtp.invalid",

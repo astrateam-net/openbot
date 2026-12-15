@@ -3,6 +3,7 @@ import base64
 import email
 from email import policy
 import json
+import os
 from pathlib import Path
 import re
 import secrets
@@ -11,11 +12,12 @@ import ssl
 import subprocess
 import threading
 import time
+import urllib.error
 import urllib.request
 import uuid
 
 sender = "test@notify.invalid"
-recipient = f"{uuid.uuid4()}@gmail.com"
+recipient = f"{uuid.uuid4()}@{os.environ.get('TEST_DOMAIN', 'gmail.com')}"
 user = "tenant@client"
 password = secrets.token_hex()
 config = {
@@ -84,7 +86,16 @@ with socket.create_server(("127.0.0.1", 8025)) as server:
                 break
             time.sleep(0.1)
         assert api.poll() is None and Path("/tmp/ready").exists()
-        start = post("start", {"email": recipient})
+        for domain in ["other.org", "sub.gmail.com", "gmail.com.other.org", "notgmail.com"]:
+            try:
+                post("start", {"email": f"test@{domain}"})
+            except urllib.error.HTTPError as error:
+                assert error.code == 403, error.code
+                assert json.load(error)["error"]["code"] == "email_domain_not_allowed"
+            else:
+                raise AssertionError(domain)
+        assert not messages
+        start = post("start", {"email": recipient.upper()})
         assert not start.get("developmentCode")
         assert len(messages) == 1
         text = messages[0].get_body(("plain",)).get_content()
