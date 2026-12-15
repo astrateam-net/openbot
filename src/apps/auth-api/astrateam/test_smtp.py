@@ -31,6 +31,7 @@ config = {
     "SITE_REPORT_HASH_SECRET": secrets.token_hex(32),
     "COMPANY_SIGN_IN_SECRET": secrets.token_hex(32),
     "REMOTE_AUTH_WEBHOOK_SECRET": secrets.token_hex(32),
+    "CODER_PROVISIONING_TOKEN": secrets.token_urlsafe(32),
 }
 Path("/run/secrets/api").write_text(json.dumps(config))
 context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
@@ -77,6 +78,82 @@ def post(path, body):
         return json.load(res)
 
 
+def request(path, body=None, *, bearer=None, cookie=None, expected=(200,)):
+    headers = {"Content-Type": "application/json"}
+    if bearer:
+        headers["Authorization"] = f"Bearer {bearer}"
+    if cookie:
+        headers["Cookie"] = f"__Host-openbot-web={cookie}"
+    req = urllib.request.Request("http://127.0.0.1:8080" + path,
+                                 json.dumps(body).encode() if body is not None else None,
+                                 headers)
+    try:
+        response = urllib.request.urlopen(req, timeout=10)
+    except urllib.error.HTTPError as error:
+        response = error
+    with response:
+        assert response.status in expected, (path, response.status, expected)
+        return json.load(response) if response.status < 300 else None
+
+
+def check_workspace(auth):
+    admin = config["CODER_PROVISIONING_TOKEN"]
+    register = "/internal/coder/workspaces"
+    host = "/v1/coder/host-claim"
+    browser = "/v1/coder/browser-session"
+    session = "/api/browser/session"
+    redeem = "/v2/server-claims/redeem"
+    denied = (400, 401, 403, 409)
+    owner = {"owner_id": str(uuid.uuid4())}
+    binding = {**owner, "workspace_id": str(uuid.uuid4())}
+    record = {**binding, "workspace_name": "bastion", "email": recipient}
+    lifecycle = register + "/" + binding["workspace_id"] + "/"
+    account_id = auth["user"]["id"]
+    request(register, record, expected=denied)
+    request(register, record, bearer=secrets.token_urlsafe(32), expected=denied)
+    request(register, {**record, "email": "test@other.org"}, bearer=admin, expected=denied)
+    created = request(register, record, bearer=admin, expected=(201,))
+    token = created["token"]
+    assert re.fullmatch(r"[A-Za-z0-9_-]{43}", token)
+    assert created["status"] == "active"
+    existing = request(register, record, bearer=admin)
+    assert "token" not in existing and existing["status"] == "active"
+    request(lifecycle + "rotate", owner, bearer=token, expected=denied)
+    for path in (host, browser):
+        request(path, binding, expected=denied)
+        request(path, binding, bearer=admin, expected=denied)
+        for field in ("workspace_id", "owner_id"):
+            request(path, {**binding, field: str(uuid.uuid4())}, bearer=token, expected=denied)
+
+    claim = request(host, binding, bearer=token)
+    assert claim["expiresAt"] > time.time() * 1000
+    grant = {"claim": claim["claim"]}
+    signed_host = request(redeem, grant)
+    request(redeem, grant, expected=(401,))
+    signed_web = request(browser, binding, bearer=token)
+    assert len({client["sessionToken"] for client in (auth, signed_host, signed_web)}) == 3
+    for client in (signed_host, signed_web):
+        assert client["user"]["id"] == account_id
+        assert request(session, cookie=client["sessionToken"])["user"]["id"] == account_id
+
+    rotated = request(lifecycle + "rotate", owner, bearer=admin)["token"]
+    assert rotated != token
+    request(browser, binding, bearer=token, expected=denied)
+    request(lifecycle + "suspend", owner, bearer=admin)
+    request(host, binding, bearer=rotated, expected=denied)
+    request(lifecycle + "resume", owner, bearer=admin)
+    resumed = request(browser, binding, bearer=rotated)
+    pending = request(host, binding, bearer=rotated)
+    request(lifecycle + "revoke", owner, bearer=admin)
+    request(browser, binding, bearer=rotated, expected=denied)
+    request(redeem, {"claim": pending["claim"]}, expected=(401,))
+    for client in (signed_web, signed_host, resumed):
+        request(session, cookie=client["sessionToken"], expected=(401,))
+    assert request(session, cookie=auth["sessionToken"])["user"]["id"] == account_id
+    assert len(messages) == 1
+    print("PASS: Coder claim, separate browser session, binding, rotation and selective revocation")
+
+
 with socket.create_server(("127.0.0.1", 8025)) as server:
     threading.Thread(target=receive, args=(server,), daemon=True).start()
     api = subprocess.Popen(["node", "api.mjs"])
@@ -104,6 +181,7 @@ with socket.create_server(("127.0.0.1", 8025)) as server:
         auth = post("verify", {"challengeId": start["challengeId"], "code": code.replace("-", "")})
         assert auth["sessionToken"]
         print("PASS: STARTTLS, AUTH PLAIN, envelope, hidden OTP and session")
+        check_workspace(auth)
     finally:
         api.terminate()
         api.wait(timeout=10)

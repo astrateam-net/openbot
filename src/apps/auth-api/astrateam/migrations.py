@@ -4,7 +4,8 @@ from pathlib import Path
 import sqlite3
 
 result = {}
-for path in sorted(Path("lib/openbot/apps/auth-api/migrations").glob("*.sql")):
+upstream = sorted(Path("lib/openbot/apps/auth-api/migrations").glob("*.sql"))
+for path in [*upstream, Path(__file__).with_name("coder.sql")]:
     statements = []
     sql = ""
     for char in path.read_text():
