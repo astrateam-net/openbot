@@ -1,4 +1,4 @@
-FROM node:24-trixie
+FROM node:26-trixie
 WORKDIR /app
 COPY package.json package-lock.json ./
 RUN npm ci --omit=dev --no-audit --no-fund && mkdir /state && chown node:node /state
